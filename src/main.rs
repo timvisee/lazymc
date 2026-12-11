@@ -31,7 +31,7 @@ use std::env;
 
 use clap::Command;
 
-// Compile time feature compatability check.
+// Compile time feature compatibility check.
 #[cfg(all(windows, not(feature = "rcon")))]
 compile_error!("Must enable \"rcon\" feature on Windows.");
 
