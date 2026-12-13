@@ -22,7 +22,8 @@
 #protocol = 765
 
 [server]
-# Server address. Internal IP and port of server started by lazymc to proxy to.
+# Server address. Internal IP or hostname and port of server started by lazymc to proxy to.
+# A hostname is resolved on each connection, so the server may change IP while lazymc runs.
 # Port must be different from public port.
 #address = "127.0.0.1:25566"
 

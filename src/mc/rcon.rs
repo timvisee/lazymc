@@ -48,9 +48,12 @@ impl Rcon {
     /// Connect to a host from the given configuration.
     pub async fn connect_config(config: &Config) -> Result<Self, Box<dyn std::error::Error>> {
         // RCON address
-        let mut addr = config.server.address;
-        addr.set_port(config.rcon.port);
-        let addr = addr.to_string();
+        let (host, _) = config
+            .server
+            .address
+            .rsplit_once(':')
+            .ok_or("missing server port")?;
+        let addr = format!("{host}:{}", config.rcon.port);
 
         Self::connect(config, &addr, &config.rcon.password).await
     }

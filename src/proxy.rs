@@ -6,7 +6,7 @@ use proxy_protocol::version2::{ProxyAddresses, ProxyCommand, ProxyTransportProto
 use proxy_protocol::EncodeError;
 use tokio::io;
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, ToSocketAddrs};
 
 use crate::net;
 
@@ -14,7 +14,7 @@ use crate::net;
 pub async fn proxy(
     inbound: TcpStream,
     proxy_header: ProxyHeader,
-    addr_target: SocketAddr,
+    addr_target: impl ToSocketAddrs,
 ) -> Result<(), Box<dyn Error>> {
     proxy_with_queue(inbound, proxy_header, addr_target, &[]).await
 }
@@ -25,7 +25,7 @@ pub async fn proxy(
 pub async fn proxy_with_queue(
     inbound: TcpStream,
     proxy_header: ProxyHeader,
-    addr_target: SocketAddr,
+    addr_target: impl ToSocketAddrs,
     queue: &[u8],
 ) -> Result<(), Box<dyn Error>> {
     // Set up connection to server
