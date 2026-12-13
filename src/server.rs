@@ -698,6 +698,7 @@ async fn unfreeze_server_signal(config: &Config, server: &Server) -> bool {
 mod tests {
     use super::*;
     use minecraft_protocol::data::server_status::{OnlinePlayers, ServerVersion};
+    use minecraft_protocol::version::v1_20_3::status::Description;
 
     fn test_config() -> Config {
         toml::from_str(
@@ -720,7 +721,7 @@ mod tests {
                 max: 20,
                 sample: vec![],
             },
-            description: String::new(),
+            description: Description::Text(String::new()),
             favicon: None,
         }
     }
