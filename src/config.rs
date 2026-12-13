@@ -9,7 +9,7 @@ use version_compare::Cmp;
 
 use crate::proto;
 use crate::util::error::{quit_error, quit_error_msg, ErrorHintsBuilder};
-use crate::util::serde::to_socket_addrs;
+use crate::util::serde::{host_port, to_socket_addrs};
 
 /// Default configuration file location.
 pub const CONFIG_FILE: &str = "lazymc.toml";
@@ -168,7 +168,7 @@ pub struct Server {
     pub command: String,
 
     /// Backend host and port, resolved when used.
-    #[serde(default = "server_address_default")]
+    #[serde(deserialize_with = "host_port", default = "server_address_default")]
     pub address: String,
 
     /// Freeze the server process instead of restarting it when no players online, making it start up faster.
