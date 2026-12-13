@@ -167,6 +167,13 @@ pub struct Server {
     /// Start command.
     pub command: String,
 
+    /// Treat the start command's lifetime as the server's lifetime.
+    #[serde(default = "bool_true")]
+    pub wait_for_process: bool,
+
+    /// Command to run instead of sending SIGTERM.
+    pub stop_command: Option<String>,
+
     /// Backend host and port, resolved when used.
     #[serde(deserialize_with = "host_port", default = "server_address_default")]
     pub address: String,
@@ -192,11 +199,11 @@ pub struct Server {
     #[serde(default)]
     pub forge: bool,
 
-    /// Server starting timeout. Force kill server process if it takes longer.
+    /// Seconds to wait for startup before running `stop_command` or killing the server process.
     #[serde(default = "u32_300")]
     pub start_timeout: u32,
 
-    /// Server stopping timeout. Force kill server process if it takes longer.
+    /// Seconds to wait for shutdown before allowing another idle stop or killing the server process.
     #[serde(default = "u32_150")]
     pub stop_timeout: u32,
 

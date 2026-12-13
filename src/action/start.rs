@@ -35,10 +35,10 @@ pub fn invoke(matches: &ArgMatches) -> Result<(), ()> {
 /// Prepare RCON.
 #[cfg(feature = "rcon")]
 fn prepare_rcon(config: &mut Config) {
-    // On Windows, this must be enabled
-    if cfg!(windows) && !config.rcon.enabled {
+    // Windows has no SIGTERM fallback.
+    if cfg!(windows) && !config.rcon.enabled && config.server.stop_command.is_none() {
         quit_error_msg(
-            "RCON must be enabled on Windows",
+            "Windows requires RCON or a server stop command",
             ErrorHintsBuilder::default()
                 .add_info("change 'rcon.enabled' to 'true' in the config file".into())
                 .build()
