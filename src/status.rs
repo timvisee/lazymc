@@ -236,7 +236,7 @@ async fn server_status(client_info: &ClientInfo, config: &Config, server: &Serve
                 server::State::Starting => config.motd.starting.clone(),
                 server::State::Stopping => config.motd.stopping.clone(),
             };
-            Description::Text(motd)
+            Description::Text(fill_motd_placeholders(&motd, server).await)
         }
     };
 
@@ -287,4 +287,85 @@ async fn server_favicon(config: &Config) -> String {
     });
 
     favicon::encode_favicon(&data)
+}
+
+/// Replace placeholders in a configured MOTD.
+///
+/// Supported placeholders:
+/// - `{last_online}`: how long ago the server was last online, `never` if lazymc
+///   has not seen it go offline since lazymc started
+async fn fill_motd_placeholders(motd: &str, server: &Server) -> String {
+    if !motd.contains("{last_online}") {
+        return motd.to_string();
+    }
+
+    let value = match server.last_online().await {
+        Some(time) => match time.elapsed() {
+            Ok(elapsed) => format_duration_ago(elapsed),
+            Err(_) => "just now".into(),
+        },
+        None => "never".into(),
+    };
+
+    motd.replace("{last_online}", &value)
+}
+
+/// Format a duration as a short human readable string, such as `2h 5m ago`.
+fn format_duration_ago(duration: std::time::Duration) -> String {
+    let secs = duration.as_secs();
+
+    if secs < 60 {
+        return "just now".into();
+    }
+
+    let days = secs / 86400;
+    let hours = (secs % 86400) / 3600;
+    let minutes = (secs % 3600) / 60;
+
+    if days > 0 {
+        format!("{days}d {hours}h ago")
+    } else if hours > 0 {
+        format!("{hours}h {minutes}m ago")
+    } else {
+        format!("{minutes}m ago")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn format_duration_ago_buckets() {
+        let fmt = |secs| format_duration_ago(Duration::from_secs(secs));
+
+        assert_eq!(fmt(0), "just now");
+        assert_eq!(fmt(59), "just now");
+        assert_eq!(fmt(60), "1m ago");
+        assert_eq!(fmt(12 * 60 + 30), "12m ago");
+        assert_eq!(fmt(3600), "1h 0m ago");
+        assert_eq!(fmt(2 * 3600 + 5 * 60), "2h 5m ago");
+        assert_eq!(fmt(86400 - 1), "23h 59m ago");
+        assert_eq!(fmt(86400), "1d 0h ago");
+        assert_eq!(fmt(3 * 86400 + 4 * 3600 + 59 * 60), "3d 4h ago");
+    }
+
+    #[tokio::test]
+    async fn fill_motd_placeholders_without_placeholder_is_untouched() {
+        let server = Server::default();
+        assert_eq!(
+            fill_motd_placeholders("Sleeping {other}", &server).await,
+            "Sleeping {other}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fill_motd_placeholders_never_online() {
+        let server = Server::default();
+        assert_eq!(
+            fill_motd_placeholders("last online {last_online}", &server).await,
+            "last online never"
+        );
+    }
 }
