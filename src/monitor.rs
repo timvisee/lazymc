@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,17 +29,14 @@ const PING_TIMEOUT: u64 = 10;
 
 /// Monitor server.
 pub async fn monitor_server(config: Arc<Config>, server: Arc<Server>) {
-    // Server address
-    let addr = config.server.address;
-
     let mut poll_interval = time::interval(MONITOR_POLL_INTERVAL);
 
     loop {
         poll_interval.tick().await;
 
         // Poll server state and update internal status
-        trace!(target: "lazymc::monitor", "Fetching status for {} ... ", addr);
-        let status = poll_server(&config, &server, addr).await;
+        trace!(target: "lazymc::monitor", "Fetching status for {} ... ", config.server.address);
+        let status = poll_server(&config, &server).await;
         match status {
             // Got status, update
             Ok(Some(status)) => server.update_status(&config, Some(status)).await,
@@ -74,28 +70,26 @@ pub async fn monitor_server(config: Arc<Config>, server: Arc<Server>) {
 ///
 /// Returns `Ok` if status/ping succeeded, includes server status most of the time.
 /// Returns `Err` if no connection could be established or if an error occurred.
-pub async fn poll_server(
-    config: &Config,
-    server: &Server,
-    addr: SocketAddr,
-) -> Result<Option<ServerStatus>, ()> {
+pub async fn poll_server(config: &Config, server: &Server) -> Result<Option<ServerStatus>, ()> {
     // Fetch status
-    if let Ok(status) = fetch_status(config, addr).await {
+    if let Ok(status) = fetch_status(config).await {
         return Ok(Some(status));
     }
 
     // Try ping fallback if server is currently started
     if server.state() == State::Started {
         debug!(target: "lazymc::monitor", "Failed to get status from started server, trying ping...");
-        do_ping(config, addr).await?;
+        do_ping(config).await?;
     }
 
     Err(())
 }
 
 /// Attemp to fetch status from server.
-async fn fetch_status(config: &Config, addr: SocketAddr) -> Result<ServerStatus, ()> {
-    let mut stream = TcpStream::connect(addr).await.map_err(|_| ())?;
+async fn fetch_status(config: &Config) -> Result<ServerStatus, ()> {
+    let mut stream = TcpStream::connect(&config.server.address)
+        .await
+        .map_err(|_| ())?;
 
     // Add proxy header
     if config.server.send_proxy_v2 {
@@ -109,14 +103,16 @@ async fn fetch_status(config: &Config, addr: SocketAddr) -> Result<ServerStatus,
     // Dummy client
     let client = Client::dummy();
 
-    send_handshake(&client, &mut stream, config, addr).await?;
+    send_handshake(&client, &mut stream, config).await?;
     request_status(&client, &mut stream).await?;
     wait_for_status_timeout(&client, &mut stream).await
 }
 
 /// Attemp to ping server.
-async fn do_ping(config: &Config, addr: SocketAddr) -> Result<(), ()> {
-    let mut stream = TcpStream::connect(addr).await.map_err(|_| ())?;
+async fn do_ping(config: &Config) -> Result<(), ()> {
+    let mut stream = TcpStream::connect(&config.server.address)
+        .await
+        .map_err(|_| ())?;
 
     // Add proxy header
     if config.server.send_proxy_v2 {
@@ -130,7 +126,7 @@ async fn do_ping(config: &Config, addr: SocketAddr) -> Result<(), ()> {
     // Dummy client
     let client = Client::dummy();
 
-    send_handshake(&client, &mut stream, config, addr).await?;
+    send_handshake(&client, &mut stream, config).await?;
     let token = send_ping(&client, &mut stream).await?;
     wait_for_ping_timeout(&client, &mut stream, token).await
 }
@@ -140,8 +136,8 @@ async fn send_handshake(
     client: &Client,
     stream: &mut TcpStream,
     config: &Config,
-    addr: SocketAddr,
 ) -> Result<(), ()> {
+    let addr = stream.peer_addr().map_err(|_| ())?;
     packet::write_packet(
         Handshake {
             protocol_version: config.public.protocol as i32,

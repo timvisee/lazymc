@@ -167,12 +167,9 @@ pub struct Server {
     /// Start command.
     pub command: String,
 
-    /// Server address.
-    #[serde(
-        deserialize_with = "to_socket_addrs",
-        default = "server_address_default"
-    )]
-    pub address: SocketAddr,
+    /// Backend host and port, resolved when used.
+    #[serde(default = "server_address_default")]
+    pub address: String,
 
     /// Freeze the server process instead of restarting it when no players online, making it start up faster.
     /// Only works on Unix (Linux or MacOS)
@@ -494,8 +491,8 @@ fn option_pathbuf_dot() -> Option<PathBuf> {
     Some(".".into())
 }
 
-fn server_address_default() -> SocketAddr {
-    "127.0.0.1:25566".parse().unwrap()
+fn server_address_default() -> String {
+    "127.0.0.1:25566".into()
 }
 
 fn u32_300() -> u32 {

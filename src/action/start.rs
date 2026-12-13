@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::ToSocketAddrs;
 use std::sync::Arc;
 
 use clap::ArgMatches;
@@ -7,6 +8,7 @@ use crate::config::{self, Config, Server as ConfigServer};
 use crate::mc::server_properties;
 use crate::proto;
 use crate::service;
+use crate::util::error::{quit_error_msg, ErrorHintsBuilder};
 
 /// RCON randomized password length.
 #[cfg(feature = "rcon")]
@@ -33,8 +35,6 @@ pub fn invoke(matches: &ArgMatches) -> Result<(), ()> {
 /// Prepare RCON.
 #[cfg(feature = "rcon")]
 fn prepare_rcon(config: &mut Config) {
-    use crate::util::error::{quit_error_msg, ErrorHintsBuilder};
-
     // On Windows, this must be enabled
     if cfg!(windows) && !config.rcon.enabled {
         quit_error_msg(
@@ -51,8 +51,13 @@ fn prepare_rcon(config: &mut Config) {
         return;
     }
 
-    // Must configure RCON password with no randomization
-    if config.server.address.port() == config.rcon.port {
+    // Check for a port conflict without requiring DNS at startup.
+    let server_port = config
+        .server
+        .address
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse::<u16>().ok());
+    if server_port == Some(config.rcon.port) {
         quit_error_msg(
             "RCON port cannot be the same as the server",
             ErrorHintsBuilder::default()
@@ -119,6 +124,17 @@ fn rewrite_server_properties(config: &Config) {
         return;
     }
 
+    let addresses = config.server.address.to_socket_addrs();
+    let Some(addr) = addresses.ok().and_then(|mut addrs| addrs.next()) else {
+        quit_error_msg(
+            format!("Cannot resolve {} to rewrite server.properties", config.server.address),
+            ErrorHintsBuilder::default()
+                .add_info("set 'advanced.rewrite_server_properties = false' if the server address is unavailable at startup".into())
+                .build()
+                .unwrap(),
+        );
+    };
+
     // Ensure server directory is set, it must exist
     let dir = match ConfigServer::server_directory(config) {
         Some(dir) => dir,
@@ -131,14 +147,14 @@ fn rewrite_server_properties(config: &Config) {
     // Build list of changes
     #[allow(unused_mut)]
     let mut changes = HashMap::from([
-        ("server-ip", config.server.address.ip().to_string()),
-        ("server-port", config.server.address.port().to_string()),
+        ("server-ip", addr.ip().to_string()),
+        ("server-port", addr.port().to_string()),
         ("enable-status", "true".into()),
-        ("query.port", config.server.address.port().to_string()),
+        ("query.port", addr.port().to_string()),
     ]);
 
     // If connecting to server over non-loopback address, disable proxy blocking
-    if !config.server.address.ip().is_loopback() {
+    if !addr.ip().is_loopback() {
         changes.extend([("prevent-proxy-connections", "false".into())]);
     }
 

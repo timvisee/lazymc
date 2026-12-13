@@ -380,7 +380,7 @@ async fn connect_to_server_no_timeout(
 ) -> Result<(Client, TcpStream, BytesMut), ()> {
     // Open connection
     // TODO: on connect fail, ping server and redirect to serve_status if offline
-    let mut outbound = TcpStream::connect(config.server.address)
+    let mut outbound = TcpStream::connect(&config.server.address)
         .await
         .map_err(|_| ())?;
 
