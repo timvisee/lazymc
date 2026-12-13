@@ -65,10 +65,10 @@ pub struct Server {
     /// online.
     last_active: RwLock<Option<Instant>>,
 
-    /// Wall clock time the server last came online.
+    /// Wall clock time the server was last online.
     ///
-    /// Unlike `last_active` this uses the system clock, so it can be formatted and
-    /// shown to users. Remains set after the server goes to sleep again.
+    /// Set when the server leaves the started state. Unlike `last_active` this uses the
+    /// system clock, so it can be formatted and shown to users.
     last_online: RwLock<Option<SystemTime>>,
 
     /// Force server to stay online until.
@@ -163,11 +163,13 @@ impl Server {
             _ => None,
         };
 
-        // Online/offline messages
-        if new == State::Started {
+        // Leaving Started, whether lazymc stops it or it goes down by itself, is the
+        // moment the server was last online
+        if old == State::Started {
             self.last_online.write().await.replace(SystemTime::now());
         }
 
+        // Online/offline messages
         match new {
             State::Started => info!(target: "lazymc::monitor", "Server is now online"),
             State::Stopped => info!(target: "lazymc::monitor", "Server is now sleeping"),
@@ -215,7 +217,7 @@ impl Server {
         }
     }
 
-    /// Time the server last came online, if it ever did.
+    /// Time the server was last online, if it went offline since lazymc started.
     pub async fn last_online(&self) -> Option<SystemTime> {
         *self.last_online.read().await
     }
@@ -755,5 +757,25 @@ mod tests {
             !server.should_sleep(&config).await,
             "server should not be considered idle immediately after being detected as started"
         );
+    }
+
+    #[tokio::test]
+    async fn last_online_is_set_when_server_goes_offline() {
+        let server = Server::default();
+        let config = test_config();
+
+        assert_eq!(server.last_online().await, None);
+
+        // Coming online does not set it, the server is online now
+        server.update_status(&config, Some(dummy_status())).await;
+        assert_eq!(server.state(), State::Started);
+        assert_eq!(server.last_online().await, None);
+
+        // Going offline marks the moment it was last online
+        let before = SystemTime::now();
+        server.update_status(&config, None).await;
+        assert_eq!(server.state(), State::Stopped);
+        let last_online = server.last_online().await.expect("last_online not set");
+        assert!(last_online >= before);
     }
 }
