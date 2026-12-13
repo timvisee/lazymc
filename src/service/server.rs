@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bytes::BytesMut;
 use futures::FutureExt;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
 
 use crate::config::Config;
 use crate::proto::client::Client;
@@ -120,7 +120,7 @@ fn route_proxy(inbound: TcpStream, config: Arc<Config>) {
     let service = proxy::proxy(
         inbound,
         ProxyHeader::Proxy.not_none(config.server.send_proxy_v2),
-        config.server.address,
+        config.server.address.clone(),
     )
     .map(|r| {
         if let Err(err) = r {
@@ -137,7 +137,7 @@ pub fn route_proxy_queue(inbound: TcpStream, config: Arc<Config>, queue: BytesMu
     route_proxy_address_queue(
         inbound,
         ProxyHeader::Proxy.not_none(config.server.send_proxy_v2),
-        config.server.address,
+        config.server.address.clone(),
         queue,
     );
 }
@@ -147,7 +147,7 @@ pub fn route_proxy_queue(inbound: TcpStream, config: Arc<Config>, queue: BytesMu
 pub fn route_proxy_address_queue(
     inbound: TcpStream,
     proxy_header: ProxyHeader,
-    addr: SocketAddr,
+    addr: impl ToSocketAddrs + Send + 'static,
     queue: BytesMut,
 ) {
     // When server is online, proxy all

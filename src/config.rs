@@ -9,7 +9,7 @@ use version_compare::Cmp;
 
 use crate::proto;
 use crate::util::error::{quit_error, quit_error_msg, ErrorHintsBuilder};
-use crate::util::serde::to_socket_addrs;
+use crate::util::serde::{host_port, to_socket_addrs};
 
 /// Default configuration file location.
 pub const CONFIG_FILE: &str = "lazymc.toml";
@@ -174,12 +174,9 @@ pub struct Server {
     /// Command to run instead of sending SIGTERM.
     pub stop_command: Option<String>,
 
-    /// Server address.
-    #[serde(
-        deserialize_with = "to_socket_addrs",
-        default = "server_address_default"
-    )]
-    pub address: SocketAddr,
+    /// Backend host and port, resolved when used.
+    #[serde(deserialize_with = "host_port", default = "server_address_default")]
+    pub address: String,
 
     /// Freeze the server process instead of restarting it when no players online, making it start up faster.
     /// Only works on Unix (Linux or MacOS)
@@ -501,8 +498,8 @@ fn option_pathbuf_dot() -> Option<PathBuf> {
     Some(".".into())
 }
 
-fn server_address_default() -> SocketAddr {
-    "127.0.0.1:25566".parse().unwrap()
+fn server_address_default() -> String {
+    "127.0.0.1:25566".into()
 }
 
 fn u32_300() -> u32 {
