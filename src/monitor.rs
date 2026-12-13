@@ -60,12 +60,9 @@ pub async fn monitor_server(config: Arc<Config>, server: Arc<Server>) {
             server.stop(&config).await;
         }
 
-        // Check whether we should force kill server
+        // Handle startup and shutdown timeouts
         if server.should_kill().await {
-            error!(target: "lazymc::monitor", "Force killing server, took too long to start or stop");
-            if !server.force_kill().await {
-                warn!(target: "lazymc", "Failed to force kill server");
-            }
+            server.handle_timeout(&config).await;
         }
     }
 }

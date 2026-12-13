@@ -33,6 +33,16 @@ directory = "."
 # Warning: if using a bash script read: https://git.io/JMIKH
 command = "java -Xmx1G -Xms1G -jar server.jar --nogui"
 
+# Set to false if the start command can exit while Minecraft keeps running,
+# for example when command = "docker start minecraft". lazymc then uses status
+# checks to detect shutdown. Freezing and SIGTERM are unavailable in this case,
+# so configure stop_command or enable RCON.
+#wait_for_process = true
+
+# Run this command instead of sending SIGTERM. Freezing and RCON take precedence.
+# Both commands run on the lazymc host with server.directory as their working directory.
+#stop_command = "docker stop minecraft"
+
 # Freeze the server process instead of restarting it when no players online, making it resume faster.
 # Only works on Unix (Linux or MacOS), ignored on Windows
 #freeze_process = true
@@ -51,6 +61,8 @@ command = "java -Xmx1G -Xms1G -jar server.jar --nogui"
 #forge = false
 
 # Server start/stop timeout in seconds. Force kill server process if it takes too long.
+# With wait_for_process = false, request a stop on startup timeout and retry idle shutdown
+# if the server stays online past the stop timeout.
 #start_timeout = 300
 #stop_timeout = 150
 
@@ -170,7 +182,7 @@ command = "java -Xmx1G -Xms1G -jar server.jar --nogui"
 
 [rcon]
 # Enable sleeping server through RCON.
-# Must be enabled on Windows.
+# Required on Windows unless server.stop_command is configured.
 #enabled = false # default: false, true on Windows
 
 # Server RCON port. Must differ from public and server port.

@@ -1,3 +1,4 @@
+use std::io;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -203,6 +204,9 @@ impl Server {
             (State::Started, None) => {
                 self.update_state(State::Stopped, config).await;
             }
+            (State::Stopping, None) if !config.server.wait_for_process => {
+                self.update_state(State::Stopped, config).await;
+            }
             _ => {}
         }
 
@@ -242,7 +246,10 @@ impl Server {
 
         // Unfreeze server if it is frozen
         #[cfg(unix)]
-        if config.server.freeze_process && unfreeze_server_signal(&config, &server).await {
+        if config.server.wait_for_process
+            && config.server.freeze_process
+            && unfreeze_server_signal(&config, &server).await
+        {
             return true;
         }
 
@@ -260,12 +267,15 @@ impl Server {
 
     /// Stop running server.
     ///
-    /// This will attempt to stop the server with all available methods.
+    /// Try freezing, then RCON, then `stop_command` or SIGTERM.
     #[allow(unused_variables)]
     pub async fn stop(&self, config: &Config) -> bool {
         // Try to freeze through signal
         #[cfg(unix)]
-        if config.server.freeze_process && freeze_server_signal(config, self).await {
+        if config.server.wait_for_process
+            && config.server.freeze_process
+            && freeze_server_signal(config, self).await
+        {
             return true;
         }
 
@@ -275,14 +285,69 @@ impl Server {
             return true;
         }
 
+        if let Some(command) = &config.server.stop_command {
+            return self.stop_with_command(config, command).await;
+        }
+
         // Try to stop through signal
         #[cfg(unix)]
-        if stop_server_signal(config, self).await {
+        if config.server.wait_for_process && stop_server_signal(config, self).await {
             return true;
         }
 
         warn!(target: "lazymc", "Failed to stop server, no more suitable stopping method to use");
         false
+    }
+
+    async fn stop_with_command(&self, config: &Config, command: &str) -> bool {
+        let previous = self.state();
+        if !matches!(previous, State::Starting | State::Started)
+            || !self
+                .update_state_from(Some(previous), State::Stopping, config)
+                .await
+        {
+            return false;
+        }
+
+        match run_stop_command(config, command).await {
+            Ok(()) => true,
+            Err(err) => {
+                error!(target: "lazymc", "Failed to run stop command: {err}");
+                self.update_state_from(Some(State::Stopping), previous, config)
+                    .await;
+                false
+            }
+        }
+    }
+
+    /// Handle a startup or shutdown timeout. Only kill the child process if
+    /// `wait_for_process` is enabled.
+    pub async fn handle_timeout(&self, config: &Config) {
+        if config.server.wait_for_process {
+            error!(target: "lazymc::monitor", "Force killing server, took too long to start or stop");
+            if !self.force_kill().await {
+                warn!(target: "lazymc", "Failed to force kill server");
+            }
+            return;
+        }
+
+        match self.state() {
+            State::Starting => {
+                error!(target: "lazymc", "Server startup timed out");
+                // Request shutdown even if Minecraft never came online.
+                if !self.stop(config).await {
+                    self.update_state_from(Some(State::Starting), State::Stopped, config)
+                        .await;
+                }
+            }
+            State::Stopping => {
+                // The last poll still found a running server. Allow another idle stop.
+                error!(target: "lazymc", "Server shutdown timed out");
+                self.update_state_from(Some(State::Stopping), State::Started, config)
+                    .await;
+            }
+            _ => {}
+        }
     }
 
     /// Force kill running server.
@@ -337,7 +402,7 @@ impl Server {
         false
     }
 
-    /// Decide whether to force kill the server process.
+    /// Check whether startup or shutdown has timed out.
     pub async fn should_kill(&self) -> bool {
         self.kill_at
             .read()
@@ -482,30 +547,74 @@ impl State {
     }
 }
 
-/// Invoke server command, store PID and wait for it to quit.
-pub async fn invoke_server_cmd(
-    config: Arc<Config>,
-    state: Arc<Server>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // Configure command
-    let args = shlex::split(&config.server.command).expect("invalid server command");
+/// Start and stop commands share the same quoting rules and working directory.
+fn server_command(config: &Config, command: &str) -> io::Result<Command> {
+    let args = shlex::split(command)
+        .filter(|args| !args.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid server command"))?;
     let mut cmd = Command::new(&args[0]);
     cmd.args(args.iter().skip(1));
     cmd.kill_on_drop(true);
 
-    // Set working directory
-    if let Some(ref dir) = ConfigServer::server_directory(&config) {
+    if let Some(dir) = ConfigServer::server_directory(config) {
         cmd.current_dir(dir);
     }
+    Ok(cmd)
+}
 
-    // Spawn process
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            error!(target: "lazymc", "Failed to start server process through command");
-            return Err(err.into());
-        }
+async fn run_stop_command(config: &Config, command: &str) -> io::Result<()> {
+    let mut cmd = server_command(config, command)?;
+
+    let status = match config.server.stop_timeout {
+        0 => cmd.status().await?,
+        seconds => time::timeout(Duration::from_secs(seconds.into()), cmd.status())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "stop command timed out"))??,
     };
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "stop command exited with {status}"
+        )));
+    }
+    Ok(())
+}
+
+/// Run the start command. When `wait_for_process` is disabled, a successful
+/// exit means startup was requested and Minecraft may still be starting.
+pub async fn invoke_server_cmd(
+    config: Arc<Config>,
+    state: Arc<Server>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Spawn process
+    let mut child =
+        match server_command(&config, &config.server.command).and_then(|mut cmd| cmd.spawn()) {
+            Ok(child) => child,
+            Err(err) => {
+                error!(target: "lazymc", "Failed to start server process: {err}");
+                state
+                    .update_state_from(Some(State::Starting), State::Stopped, &config)
+                    .await;
+                return Err(err.into());
+            }
+        };
+
+    // Use Minecraft status checks to detect shutdown even if the start command exits early.
+    if !config.server.wait_for_process {
+        let mut changes = state.state_receiver();
+        let result = tokio::select! {
+            result = child.wait() => result,
+            _ = changes.wait_for(|s| *s == State::Stopped) => return Ok(()),
+        };
+        match result {
+            Ok(status) if status.success() => return Ok(()),
+            Ok(status) => error!(target: "lazymc", "Start command exited with {status}"),
+            Err(err) => error!(target: "lazymc", "Failed to wait for start command: {err}"),
+        }
+        state
+            .update_state_from(Some(State::Starting), State::Stopped, &config)
+            .await;
+        return Ok(());
+    }
 
     // Remember PID
     state
@@ -726,6 +835,32 @@ mod tests {
             description: Description::Text(String::new()),
             favicon: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn short_lived_commands_leave_readiness_and_shutdown_to_status_checks() {
+        let server = Arc::new(Server::default());
+        let mut config = test_config();
+        config.server.wait_for_process = false;
+        config.server.stop_command = Some("true".into());
+        let config = Arc::new(config);
+
+        server.update_state(State::Starting, &config).await;
+        invoke_server_cmd(config.clone(), server.clone())
+            .await
+            .unwrap();
+        server.update_status(&config, None).await;
+        assert_eq!(server.state(), State::Starting);
+        assert!(!Server::start(config.clone(), server.clone(), None).await);
+
+        server.update_status(&config, Some(dummy_status())).await;
+        assert_eq!(server.state(), State::Started);
+        assert!(server.stop(&config).await);
+        server.update_status(&config, Some(dummy_status())).await;
+        assert_eq!(server.state(), State::Stopping);
+        server.update_status(&config, None).await;
+        assert_eq!(server.state(), State::Stopped);
     }
 
     #[tokio::test]
