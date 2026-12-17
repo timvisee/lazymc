@@ -64,12 +64,6 @@ pub async fn service(config: Arc<Config>) -> Result<(), ()> {
 
     // The PROXY listener, for a trusted proxy in front (public.proxy_address).
     if let Some(address) = &config.public.proxy_address {
-        let address: SocketAddr = address.parse().map_err(|err| {
-            quit_error(
-                anyhow!("public.proxy_address {address:?} isn't an address: {err}"),
-                ErrorHints::default(),
-            );
-        })?;
         let proxied = TcpListener::bind(address).await.map_err(|err| {
             quit_error(
                 anyhow!(err).context("Failed to start the PROXY listener"),

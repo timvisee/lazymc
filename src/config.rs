@@ -148,7 +148,7 @@ pub struct Public {
     /// trusted proxy in front, such as mc-router) and takes the client's address from it. Only expose it to that
     /// proxy: whoever can reach it can claim any client address.
     #[serde(default)]
-    pub proxy_address: Option<String>,
+    pub proxy_address: Option<SocketAddr>,
 }
 
 impl Default for Public {
@@ -515,4 +515,32 @@ fn u32_150() -> u32 {
 
 fn bool_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proxy_address(toml: &str) -> Result<Option<SocketAddr>, toml::de::Error> {
+        toml::from_str::<Public>(toml).map(|public| public.proxy_address)
+    }
+
+    #[test]
+    fn proxy_address_parses_ipv4_and_ipv6() {
+        assert_eq!(
+            proxy_address(r#"proxy_address = "127.0.0.1:25566""#).unwrap(),
+            Some("127.0.0.1:25566".parse().unwrap())
+        );
+        assert_eq!(
+            proxy_address(r#"proxy_address = "[::1]:25566""#).unwrap(),
+            Some("[::1]:25566".parse().unwrap())
+        );
+        assert_eq!(proxy_address("").unwrap(), None);
+    }
+
+    #[test]
+    fn proxy_address_rejects_bad_format() {
+        assert!(proxy_address(r#"proxy_address = "127.0.0.1""#).is_err());
+        assert!(proxy_address(r#"proxy_address = "not an address""#).is_err());
+    }
 }
