@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::BytesMut;
 use futures::FutureExt;
@@ -73,8 +74,15 @@ pub async fn service(config: Arc<Config>) -> Result<(), ()> {
         info!(target: "lazymc", "Accepting PROXY v2 connections on {}", address);
         let (config, server) = (config.clone(), server.clone());
         tokio::spawn(async move {
-            while let Ok((inbound, _)) = proxied.accept().await {
-                route_proxied(inbound, config.clone(), server.clone());
+            loop {
+                match proxied.accept().await {
+                    Ok((inbound, _)) => route_proxied(inbound, config.clone(), server.clone()),
+                    Err(err) => {
+                        // Keep accepting: errors such as running out of file descriptors are temporary
+                        warn!(target: "lazymc", "Failed to accept connection on PROXY listener: {err}");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
             }
         });
     }
