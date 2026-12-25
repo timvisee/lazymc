@@ -45,8 +45,10 @@ pub async fn monitor_server(config: Arc<Config>, server: Arc<Server>) {
             Err(_) => server.update_status(&config, None).await,
 
             // Didn't get status, but ping fallback worked, leave as-is, show warning
+            // Don't sleep the server, we don't know whether players are online
             Ok(None) => {
                 warn!(target: "lazymc::monitor", "Failed to poll server status, ping fallback succeeded");
+                continue;
             }
         }
 
@@ -80,6 +82,7 @@ pub async fn poll_server(config: &Config, server: &Server) -> Result<Option<Serv
     if server.state() == State::Started {
         debug!(target: "lazymc::monitor", "Failed to get status from started server, trying ping...");
         do_ping(config).await?;
+        return Ok(None);
     }
 
     Err(())
@@ -242,4 +245,57 @@ async fn wait_for_ping_timeout(
     tokio::time::timeout(Duration::from_secs(PING_TIMEOUT), status)
         .await
         .map_err(|_| ())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    /// Start a server that answers pings, but closes the connection on a status request.
+    async fn ping_only_server() -> Config {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = toml::from_str(&format!(
+            "[server]\naddress = \"{}\"\ncommand = \"true\"",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let client = Client::dummy();
+                let (mut reader, mut writer) = stream.split();
+                let mut buf = BytesMut::new();
+
+                // Skip handshake, then send ping back as-is
+                let handshake = packet::read_packet(&client, &mut buf, &mut reader).await;
+                assert!(matches!(handshake, Ok(Some(_))));
+                if let Ok(Some((packet, raw))) =
+                    packet::read_packet(&client, &mut buf, &mut reader).await
+                {
+                    if packet.id == packets::status::SERVER_PING {
+                        writer.write_all(&raw).await.unwrap();
+                    }
+                }
+            }
+        });
+
+        config
+    }
+
+    #[tokio::test]
+    async fn started_server_stays_started_if_only_ping_succeeds() {
+        let config = ping_only_server().await;
+        let server = Server::default();
+
+        // Only a started server is pinged
+        assert!(poll_server(&config, &server).await.is_err());
+
+        let status = r#"{"version":{"name":"","protocol":0},"players":{"max":0,"online":0},"description":""}"#;
+        let status = serde_json::from_str(status).unwrap();
+        server.update_status(&config, Some(status)).await;
+        assert_eq!(server.state(), State::Started);
+
+        assert!(matches!(poll_server(&config, &server).await, Ok(None)));
+    }
 }
