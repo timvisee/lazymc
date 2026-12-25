@@ -173,8 +173,7 @@ async fn wait_for_status(client: &Client, stream: &mut TcpStream) -> Result<Serv
         // Read packet from stream
         let (packet, _raw) = match packet::read_packet(client, &mut buf, &mut reader).await {
             Ok(Some(packet)) => packet,
-            Ok(None) => break,
-            Err(_) => continue,
+            Ok(None) | Err(_) => break,
         };
 
         // Catch status response
@@ -211,8 +210,7 @@ async fn wait_for_ping(client: &Client, stream: &mut TcpStream, token: u64) -> R
         // Read packet from stream
         let (packet, _raw) = match packet::read_packet(client, &mut buf, &mut reader).await {
             Ok(Some(packet)) => packet,
-            Ok(None) => break,
-            Err(_) => continue,
+            Ok(None) | Err(_) => break,
         };
 
         // Catch ping response
