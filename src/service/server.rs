@@ -1,9 +1,11 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::BytesMut;
 use futures::FutureExt;
 use tokio::net::{TcpListener, TcpStream, ToSocketAddrs};
+use tokio::time;
 
 use crate::config::Config;
 use crate::proto::client::Client;
@@ -12,6 +14,9 @@ use crate::server::{self, Server};
 use crate::service;
 use crate::status;
 use crate::util::error::{quit_error, ErrorHints};
+
+/// Delay before accepting again after accepting a connection failed.
+const ACCEPT_ERROR_DELAY: Duration = Duration::from_millis(100);
 
 /// Start lazymc.
 ///
@@ -63,11 +68,18 @@ pub async fn service(config: Arc<Config>) -> Result<(), ()> {
     });
 
     // Route all incomming connections
-    while let Ok((inbound, _)) = listener.accept().await {
-        route(inbound, config.clone(), server.clone());
-    }
+    loop {
+        match listener.accept().await {
+            Ok((inbound, _)) => route(inbound, config.clone(), server.clone()),
 
-    Ok(())
+            // Errors such as running out of file descriptors are temporary, keep listening.
+            // Returning here would drop the runtime, which kills the server process.
+            Err(err) => {
+                warn!(target: "lazymc", "Failed to accept connection, retrying: {}", err);
+                time::sleep(ACCEPT_ERROR_DELAY).await;
+            }
+        }
+    }
 }
 
 /// Route inbound TCP stream to correct service, spawning a new task.
